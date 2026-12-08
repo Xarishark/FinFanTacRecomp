@@ -45,7 +45,9 @@ window: `Final_Fantasy_Tactics_Recompiled --prepare --disc <your.cue>`. It print
 kit's game is already built from that disc, it prints `progress 1 Already built`
 and exits 0 without building again. It only
 downloads a toolchain when `--download-toolchain` is added. Without `--prepare`
-nothing changes.
+nothing changes. When RecompLauncher starts the game (`RECOMPLAUNCHER=1`), the
+setup executable does not add `--launcher` on its way to the built game, and on
+Windows it waits for the game to close.
 
 Linux and macOS are initial native setup-host releases built and smoke-tested on
 GitHub-hosted Ubuntu and macOS runners. Gameplay validation remains strongest on
