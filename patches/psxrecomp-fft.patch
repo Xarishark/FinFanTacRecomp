@@ -5385,10 +5385,18 @@ new file mode 100644
 +if __name__ == '__main__':
 +    raise SystemExit(main())
 diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
-index b24d28a..9544212 100644
+index b24d28a..6414c5b 100644
 --- a/host/psxrecomp_codegen_host.c
 +++ b/host/psxrecomp_codegen_host.c
-@@ -4200,6 +4200,183 @@ static int host_paths_same_file(const char* a, const char* b) {
+@@ -16,6 +16,7 @@
+ #  include <fcntl.h>
+ #  include <spawn.h>
+ #  include <strings.h>
++#  include <sys/file.h>
+ #  include <sys/stat.h>
+ #  include <sys/wait.h>
+ #  include <unistd.h>
+@@ -4200,6 +4201,301 @@ static int host_paths_same_file(const char* a, const char* b) {
  #endif
  }
  
@@ -5500,6 +5508,107 @@ index b24d28a..9544212 100644
 +    int download_toolchain;
 +} PrepareCliArgs;
 +
++/* A finished build leaves "<kit VERSION>|<disc>" in the build folder. It is
++ * removed before a build starts and written once it has finished, so a build
++ * that was cut short never looks finished. */
++static int prepare_cli_stamp_path(char* out, size_t cap) {
++    return join_path(out, cap, g_build_dir, "prepare-built.txt");
++}
++
++static int prepare_cli_kit_version(char* out, size_t cap) {
++    char path[1100];
++
++    if (!join_path(path, sizeof(path), g_project_root, "VERSION"))
++        return 0;
++    return read_first_line(path, out, cap);
++}
++
++/* 1 when the game in the build folder came from this kit (and this disc,
++ * when one is given). */
++static int prepare_cli_already_built(const PsxrecompCodegenHostConfig* cfg,
++                                     const char* disc_path) {
++    char stamp_path[1200];
++    char stamp[2300];
++    char want[2300];
++    char version[128];
++    size_t vlen;
++
++    if (!prepare_cli_kit_version(version, sizeof(version)))
++        return 0;
++    if (!prepare_cli_stamp_path(stamp_path, sizeof(stamp_path)) ||
++        !read_first_line(stamp_path, stamp, sizeof(stamp)))
++        return 0;
++    if (psxrecomp_codegen_host_sources_missing(cfg) || !g_exe_path[0] ||
++        !path_is_file(g_exe_path))
++        return 0;
++    if (disc_path) {
++        snprintf(want, sizeof(want), "%s|%s", version, disc_path);
++        return strcmp(stamp, want) == 0;
++    }
++    vlen = strlen(version);
++    return strncmp(stamp, version, vlen) == 0 && stamp[vlen] == '|';
++}
++
++static void prepare_cli_clear_stamp(void) {
++    char stamp_path[1200];
++
++    if (!prepare_cli_stamp_path(stamp_path, sizeof(stamp_path)))
++        return;
++#if defined(_WIN32)
++    DeleteFileA(stamp_path);
++#else
++    unlink(stamp_path);
++#endif
++}
++
++static void prepare_cli_write_stamp(const char* disc_path) {
++    char stamp_path[1200];
++    char version[128];
++    FILE* f;
++
++    if (!prepare_cli_kit_version(version, sizeof(version)) ||
++        !prepare_cli_stamp_path(stamp_path, sizeof(stamp_path)))
++        return;
++    f = fopen(stamp_path, "wb");
++    if (!f)
++        return;
++    fprintf(f, "%s|%s\n", version, disc_path);
++    fclose(f);
++}
++
++/* One setup at a time. The lock is held by the OS, so a run that was ended
++ * (the launcher's Cancel ends the whole process tree) leaves nothing that
++ * blocks the next one. Returns 0 when another run holds it. */
++static int prepare_cli_lock(void) {
++    char lock_path[1100];
++
++    if (!join_path(lock_path, sizeof(lock_path), g_project_root,
++                   "psxrecomp-prepare.lock"))
++        return 1;
++#if defined(_WIN32)
++    {
++        HANDLE h = CreateFileA(lock_path, GENERIC_READ | GENERIC_WRITE, 0,
++                               NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
++        if (h == INVALID_HANDLE_VALUE)
++            return GetLastError() != ERROR_SHARING_VIOLATION;
++        /* Kept open until the process exits. */
++        return 1;
++    }
++#else
++    {
++        int fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
++        if (fd < 0)
++            return 1;
++        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
++            close(fd);
++            return errno != EWOULDBLOCK;
++        }
++        /* Kept open until the process exits. */
++        return 1;
++    }
++#endif
++}
++
 +static int prepare_cli_run(const PsxrecompCodegenHostConfig* cfg,
 +                           const PrepareCliArgs* args) {
 +    const char* disc_path = args->disc;
@@ -5510,15 +5619,29 @@ index b24d28a..9544212 100644
 +    char out_path[1100];
 +
 +    err_msg[0] = '\0';
-+    if (!disc_path || !path_is_file(disc_path)) {
-+        fprintf(stderr, "psxrecomp-prepare: pass --disc <your .cue file>\n");
-+        return 2;
-+    }
 +    if (!prepare_cli_init(cfg)) {
 +        fprintf(stderr, "psxrecomp-prepare: setup files not found next to "
 +                        "the executable\n");
 +        return 3;
 +    }
++    if (!prepare_cli_lock()) {
++        fprintf(stderr, "psxrecomp-prepare: another setup of this game is "
++                        "still running\n");
++        return 5;
++    }
++    /* A new release runs the setup again: skip the build when this kit's
++     * game is already built (from this disc, when one is given). */
++    if (prepare_cli_already_built(cfg, disc_path)) {
++        printf("progress 1 Already built\n");
++        fflush(stdout);
++        return 0;
++    }
++    if (!disc_path || !path_is_file(disc_path)) {
++        fprintf(stderr, "psxrecomp-prepare: pass --disc <your .cue file>\n");
++        return 2;
++    }
++    /* Whatever an earlier, cut-short run left is built over below. */
++    prepare_cli_clear_stamp();
 +    /* Settle the toolchain once, up front. The wizard asks before it
 +     * downloads one, so a download here needs --download-toolchain. */
 +    if (!host_ensure_toolchain_with_progress(
@@ -5546,6 +5669,7 @@ index b24d28a..9544212 100644
 +                        "missing\n");
 +        return 1;
 +    }
++    prepare_cli_write_stamp(disc_path);
 +    prepare_cli_report(&rebuild_span, 1.0f, "Ready");
 +    return 0;
 +}
@@ -5564,6 +5688,8 @@ index b24d28a..9544212 100644
 +            args->download_toolchain = 1;
 +        else if (strcmp(argv[i], "--disc") == 0 && i + 1 < argc)
 +            args->disc = argv[++i];
++        else if (strncmp(argv[i], "--disc=", 7) == 0 && argv[i][7])
++            args->disc = argv[i] + 7;
 +    }
 +    return requested;
 +}
@@ -5572,7 +5698,7 @@ index b24d28a..9544212 100644
  /* Setup-host zip-root exe → build-release product (bios/mods/assets/settings). */
  void psxrecomp_codegen_host_forward_if_built(
      const PsxrecompCodegenHostConfig* cfg, int argc, char** argv) {
-@@ -4214,10 +4391,16 @@ void psxrecomp_codegen_host_forward_if_built(
+@@ -4214,10 +4510,16 @@ void psxrecomp_codegen_host_forward_if_built(
      const char* no_fwd;
      const char* force_env;
      const char* force;

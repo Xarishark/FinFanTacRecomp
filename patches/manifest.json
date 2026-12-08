@@ -1,6 +1,6 @@
 {
   "framework_base": "a7459cddbe2a869477b0cd5530da8963cf9b5d7d",
-  "patch_sha256": "08c2c27160609d1934563b1a3e724423ba6864d9b3796c14f4e41ded98a09f0b",
+  "patch_sha256": "b64504f39a5260a84d718f193a20fb97c9d2b66f57e4178ad477a94419b20e62",
   "paths": [
     "docs/beetle-linux.md",
     "docs/beetle-oracle.md",
