@@ -3,20 +3,24 @@
   "format": 1,
   "name": "Final Fantasy Tactics Recompiled",
   "repo": "NJH-1001/FinFanTacRecomp",
-  "game": {
-    "kind": "iso",
-    "label": "Your Redump-style CUE sheet (.cue, with its .bin next to it) of the USA release, serial SCUS-94221.",
-    "check": { "ids": ["SCUS-94221"] }
-  },
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Redump-style CUE sheet (.cue, with its .bin next to it) of the USA release, serial SCUS-94221.",
+      "formats": [{ "type": "file", "extensions": ["cue"] }],
+      "check": { "ids": ["SCUS-94221"] }
+    }
+  ],
   "start": {
     "program": ["Final_Fantasy_Tactics_Recompiled.exe", "Final_Fantasy_Tactics_Recompiled"],
-    "args": ["--disc", "{game}"]
+    "args": ["--disc", "{input:game}"]
   },
   "prepare": {
     "program": ["Final_Fantasy_Tactics_Recompiled.exe", "Final_Fantasy_Tactics_Recompiled"],
-    "args": ["--prepare", "--disc", "{game}", "--download-toolchain"],
+    "args": ["--prepare", "--disc={input:game}", "--download-toolchain"],
+    "env": { "RETCOMM_DATA_HOME": "{data}/cache/retcomm" },
     "label": "Building the game from your disc (the first time it also downloads a compiler)",
-    "timeout": 3600
+    "done": ["{install}/build-release/prepare-built.txt"]
   },
   "saves": ["{install}/build-release/saves"],
   "settings": [
