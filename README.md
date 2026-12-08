@@ -41,7 +41,9 @@ controller before launch and review Player 1's device and bindings in the launch
 
 Launchers such as RecompLauncher can run the same Generate and Rebuild without a
 window: `Final_Fantasy_Tactics_Recompiled --prepare --disc <your.cue>`. It prints
-`progress <0 to 1> <text>` lines and exits 0 when the game is built. It only
+`progress <0 to 1> <text>` lines and exits 0 when the game is built. When this
+kit's game is already built from that disc, it prints `progress 1 Already built`
+and exits 0 without building again. It only
 downloads a toolchain when `--download-toolchain` is added. Without `--prepare`
 nothing changes.
 
